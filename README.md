@@ -174,3 +174,4 @@ Ver pasta [`.agents/`](.agents/) para os arquivos de configuração.
 
 *Gerenciado por: você | Desenvolvido por: agentes autônomos*
 # LiveCore-AI
+# LiveCore-AI
