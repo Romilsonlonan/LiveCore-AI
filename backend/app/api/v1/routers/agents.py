@@ -4,61 +4,20 @@ API endpoints for AI agent management
 """
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
-from typing import List, Optional
-from datetime import datetime
-from uuid import UUID, uuid4
+from typing import Optional
+from uuid import UUID
 
-from ....dependencies import DbSessionDep
+from ....dependencies import AgentServiceDep
+from ....domains.agents.schemas import (
+    AgentCreate,
+    AgentRead,
+    AgentUpdate,
+    AgentListResponse,
+)
+from ....domains.agents.models import AgentStatus
 
 # Create router
 router = APIRouter(prefix="/agents", tags=["agents"])
-
-
-# Schemas
-class AgentBase(BaseModel):
-    """Base agent schema"""
-    name: str = Field(..., max_length=100)
-    description: Optional[str] = Field(None, max_length=500)
-    agent_type: str = Field(..., description="Type of agent: manager, submanager, specialist")
-    area: Optional[str] = Field(None, description="Area: backend, frontend, planejamento, etc.")
-    version: str = "1.0.0"
-
-
-class AgentCreate(AgentBase):
-    """Schema for creating a new agent"""
-    pass
-
-
-class AgentRead(AgentBase):
-    """Schema for reading agent data"""
-    id: UUID
-    status: str = "active"
-    created_at: datetime
-    updated_at: datetime
-    
-    class Config:
-        from_attributes = True
-
-
-class AgentUpdate(BaseModel):
-    """Schema for updating agent data"""
-    name: Optional[str] = Field(None, max_length=100)
-    description: Optional[str] = Field(None, max_length=500)
-    status: Optional[str] = None
-    version: Optional[str] = None
-
-
-class AgentListResponse(BaseModel):
-    """Schema for listing agents"""
-    agents: List[AgentRead]
-    total: int
-    page: int
-    limit: int
-
-
-# In-memory storage (temporary, replace with database)
-_agents_db = {}
 
 
 @router.post(
@@ -68,21 +27,12 @@ _agents_db = {}
     summary="Create a new agent",
     description="Register a new AI agent in the system"
 )
-async def create_agent(agent_data: AgentCreate) -> AgentRead:
+async def create_agent(
+    agent_data: AgentCreate,
+    agent_service: AgentServiceDep
+) -> AgentRead:
     """Create a new agent"""
-    agent_id = uuid4()
-    now = datetime.utcnow()
-    
-    agent = AgentRead(
-        id=agent_id,
-        **agent_data.model_dump(),
-        status="active",
-        created_at=now,
-        updated_at=now
-    )
-    
-    _agents_db[agent_id] = agent
-    return agent
+    return await agent_service.create(agent_data)
 
 
 @router.get(
@@ -93,22 +43,19 @@ async def create_agent(agent_data: AgentCreate) -> AgentRead:
 )
 async def list_agents(
     page: int = 1,
-    limit: int = 10
+    limit: int = 10,
+    agent_type: Optional[str] = None,
+    area: Optional[str] = None,
+    status: Optional[str] = None,
+    agent_service: AgentServiceDep = Depends(AgentServiceDep)
 ) -> AgentListResponse:
-    """List all agents with pagination"""
-    agents = list(_agents_db.values())
-    total = len(agents)
-    
-    # Simple pagination
-    start = (page - 1) * limit
-    end = start + limit
-    paginated_agents = agents[start:end]
-    
-    return AgentListResponse(
-        agents=paginated_agents,
-        total=total,
+    """List all agents with optional filters"""
+    return await agent_service.list_all(
         page=page,
-        limit=limit
+        limit=limit,
+        agent_type=agent_type,
+        area=area,
+        status=status
     )
 
 
@@ -118,14 +65,12 @@ async def list_agents(
     summary="Get agent by ID",
     description="Retrieve agent information by ID"
 )
-async def get_agent(agent_id: UUID) -> AgentRead:
+async def get_agent(
+    agent_id: UUID,
+    agent_service: AgentServiceDep
+) -> AgentRead:
     """Get agent by ID"""
-    if agent_id not in _agents_db:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Agent with ID {agent_id} not found"
-        )
-    return _agents_db[agent_id]
+    return await agent_service.get_by_id(str(agent_id))
 
 
 @router.patch(
@@ -136,23 +81,11 @@ async def get_agent(agent_id: UUID) -> AgentRead:
 )
 async def update_agent(
     agent_id: UUID,
-    agent_data: AgentUpdate
+    agent_data: AgentUpdate,
+    agent_service: AgentServiceDep
 ) -> AgentRead:
     """Update agent"""
-    if agent_id not in _agents_db:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Agent with ID {agent_id} not found"
-        )
-    
-    agent = _agents_db[agent_id]
-    update_data = agent_data.model_dump(exclude_unset=True)
-    
-    for key, value in update_data.items():
-        setattr(agent, key, value)
-    
-    agent.updated_at = datetime.utcnow()
-    return agent
+    return await agent_service.update(str(agent_id), agent_data)
 
 
 @router.delete(
@@ -161,14 +94,12 @@ async def update_agent(
     summary="Delete agent",
     description="Delete an agent from the system"
 )
-async def delete_agent(agent_id: UUID) -> None:
+async def delete_agent(
+    agent_id: UUID,
+    agent_service: AgentServiceDep
+) -> None:
     """Delete agent"""
-    if agent_id not in _agents_db:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Agent with ID {agent_id} not found"
-        )
-    del _agents_db[agent_id]
+    await agent_service.delete(str(agent_id))
 
 
 @router.post(
@@ -177,18 +108,12 @@ async def delete_agent(agent_id: UUID) -> None:
     summary="Activate agent",
     description="Activate an agent"
 )
-async def activate_agent(agent_id: UUID) -> AgentRead:
+async def activate_agent(
+    agent_id: UUID,
+    agent_service: AgentServiceDep
+) -> AgentRead:
     """Activate agent"""
-    if agent_id not in _agents_db:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Agent with ID {agent_id} not found"
-        )
-    
-    agent = _agents_db[agent_id]
-    agent.status = "active"
-    agent.updated_at = datetime.utcnow()
-    return agent
+    return await agent_service.activate(str(agent_id))
 
 
 @router.post(
@@ -197,15 +122,9 @@ async def activate_agent(agent_id: UUID) -> AgentRead:
     summary="Deactivate agent",
     description="Deactivate an agent"
 )
-async def deactivate_agent(agent_id: UUID) -> AgentRead:
+async def deactivate_agent(
+    agent_id: UUID,
+    agent_service: AgentServiceDep
+) -> AgentRead:
     """Deactivate agent"""
-    if agent_id not in _agents_db:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Agent with ID {agent_id} not found"
-        )
-    
-    agent = _agents_db[agent_id]
-    agent.status = "inactive"
-    agent.updated_at = datetime.utcnow()
-    return agent
+    return await agent_service.deactivate(str(agent_id))
