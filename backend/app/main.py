@@ -1,19 +1,83 @@
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
+from .config import get_settings
+from .core.middleware import (
+    CorrelationIdMiddleware,
+    RequestIdMiddleware,
+    get_cors_middleware,
+    get_gzip_middleware,
+)
+from .core.exceptions import setup_exception_handlers
+from .api.v1.routers import users, auth
+
+# Get settings
+settings = get_settings()
+
+# Create FastAPI app
 app = FastAPI(
     title="LifeCore-AI Backend API",
     description="Backend microservice for LifeCore-AI platform",
-    version="0.1.0"
+    version="0.1.0",
+    docs_url="/api/v1/docs",
+    redoc_url="/api/v1/redoc",
+    openapi_url="/api/v1/openapi.json",
 )
 
+# Setup exception handlers
+setup_exception_handlers(app)
+
+# Add middleware
+app.add_middleware(CorrelationIdMiddleware)
+app.add_middleware(RequestIdMiddleware)
+app.add_middleware(get_cors_middleware({
+    "allow_origins": ["*"],
+    "allow_credentials": True,
+    "allow_methods": ["*"],
+    "allow_headers": ["*"],
+}))
+app.add_middleware(get_gzip_middleware())
+
+# Include API routers
+api_v1 = FastAPI(
+    title="LifeCore-AI API v1",
+    description="Version 1 of the LifeCore-AI API",
+    version="0.1.0",
+    prefix="/api/v1",
+)
+
+# Include domain routers
+api_v1.include_router(users.router)
+api_v1.include_router(auth.router)
+
+# Mount API v1
+app.mount("/api/v1", api_v1)
+
+
 @app.get("/")
-def read_root():
+async def read_root():
     return {
         "status": "online",
         "service": "LifeCore-AI Backend",
-        "version": "0.1.0"
+        "version": "0.1.0",
+        "docs": "/api/v1/docs"
     }
 
 @app.get("/health")
-def health_check():
+async def health_check():
     return {"status": "healthy"}
+
+
+# Lifespan events
+from contextlib import asynccontextmanager
+from .infrastructure.database.session import init_db, close_db
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup
+    await init_db()
+    yield
+    # Shutdown
+    await close_db()
+
+app.router.lifespan_context = lifespan
