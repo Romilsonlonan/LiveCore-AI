@@ -11,14 +11,26 @@ from .core.middleware import (
     get_cors_middleware,
     get_gzip_middleware,
 )
+from .core.monitoring import MonitoringMiddleware
 from .core.exceptions import setup_exception_handlers, RateLimitException
-from .api.v1.routers import users, auth, health, agents, tasks
+from .infrastructure.observability.tracing import (
+    setup_tracing,
+    instrument_fastapi,
+    instrument_sqlalchemy,
+)
+from .infrastructure.observability.logging import setup_logging
+from .api.v1.routers import users, auth, health, agents, tasks, metrics
 
 # Get settings
 settings = get_settings()
 
 # Rate limiter configuration
 limiter = Limiter(key_func=get_remote_address)
+
+# Setup observability
+setup_logging()
+setup_tracing()
+instrument_sqlalchemy()
 
 # Create FastAPI app
 app = FastAPI(
@@ -29,6 +41,9 @@ app = FastAPI(
     redoc_url="/api/v1/redoc",
     openapi_url="/api/v1/openapi.json",
 )
+
+# Instrument FastAPI with OpenTelemetry
+instrument_fastapi(app)
 
 # Setup exception handlers
 setup_exception_handlers(app)
@@ -41,6 +56,7 @@ async def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded):
 # Add middleware
 app.add_middleware(CorrelationIdMiddleware)
 app.add_middleware(RequestIdMiddleware)
+app.add_middleware(MonitoringMiddleware)
 app.add_middleware(get_cors_middleware({
     "allow_origins": ["*"],
     "allow_credentials": True,
@@ -61,6 +77,9 @@ api_v1 = FastAPI(
 api_v1.include_router(health.router)
 api_v1.include_router(users.router)
 api_v1.include_router(auth.router)
+api_v1.include_router(agents.router)
+api_v1.include_router(tasks.router)
+api_v1.include_router(metrics.router)
 api_v1.include_router(agents.router)
 api_v1.include_router(tasks.router)
 
