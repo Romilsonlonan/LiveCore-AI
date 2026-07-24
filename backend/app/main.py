@@ -1,5 +1,8 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from slowapi import Limiter
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
 
 from .config import get_settings
 from .core.middleware import (
@@ -8,11 +11,14 @@ from .core.middleware import (
     get_cors_middleware,
     get_gzip_middleware,
 )
-from .core.exceptions import setup_exception_handlers
-from .api.v1.routers import users, auth
+from .core.exceptions import setup_exception_handlers, RateLimitException
+from .api.v1.routers import users, auth, health, agents, tasks
 
 # Get settings
 settings = get_settings()
+
+# Rate limiter configuration
+limiter = Limiter(key_func=get_remote_address)
 
 # Create FastAPI app
 app = FastAPI(
@@ -26,6 +32,11 @@ app = FastAPI(
 
 # Setup exception handlers
 setup_exception_handlers(app)
+
+# Rate limit exceeded handler
+@app.exception_handler(RateLimitExceeded)
+async def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded):
+    raise RateLimitException(retry_after=int(exc.detail.headers["Retry-After"]))
 
 # Add middleware
 app.add_middleware(CorrelationIdMiddleware)
@@ -47,8 +58,11 @@ api_v1 = FastAPI(
 )
 
 # Include domain routers
+api_v1.include_router(health.router)
 api_v1.include_router(users.router)
 api_v1.include_router(auth.router)
+api_v1.include_router(agents.router)
+api_v1.include_router(tasks.router)
 
 # Mount API v1
 app.mount("/api/v1", api_v1)
